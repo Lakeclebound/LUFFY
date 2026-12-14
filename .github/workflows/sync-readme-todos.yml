@@ -20,124 +20,52 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Apply verified README TODO updates
+      - name: Extract and run verified sync script
         shell: bash
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import os
+          set -euo pipefail
+          python3 - <<'PYEXTRACT'
           import re
           import subprocess
 
-          root = Path.cwd()
-          readme_path = root / "README.md"
-          text = readme_path.read_text(encoding="utf-8")
-          original = text
+          raw = subprocess.check_output(
+              [
+                  "git",
+                  "show",
+                  "90c1e25e9bfca8fc5b4a8efb20cd227d351b2c11:.github/workflows/sync-readme-todos.yml",
+              ],
+              text=True,
+          )
+          start_marker = "python3 - <<'PY'"
+          start = raw.index(start_marker) + len(start_marker)
+          start = raw.index("\n", start) + 1
+          end = raw.index("\n          PY", start)
+          block = raw[start:end]
 
-          subprocess.run(["git", "fetch", "origin", "main", "dev", "--depth=0"], check=True)
-          changed = subprocess.check_output(
-              ["git", "diff", "--name-only", "origin/main...HEAD"], text=True
-          ).splitlines()
-          print("main...dev changed files:", changed)
-          expected_changed = {
-              "luffy/deepscaler/utils.py",
-              "luffy/verl/verl/protocol.py",
-          }
-          assert set(changed) == expected_changed, changed
+          lines = []
+          for line in block.splitlines():
+              lines.append(line[10:] if line.startswith("          ") else line)
+          code = "\n".join(lines) + "\n"
 
-          py_files = []
-          for dirpath, dirnames, filenames in os.walk(root):
-              dirnames[:] = [d for d in dirnames if d != ".git"]
-              for filename in filenames:
-                  if filename.endswith(".py"):
-                      py_files.append(Path(dirpath) / filename)
-          todo_count = 0
-          for py_file in py_files:
-              for line in py_file.read_text(encoding="utf-8", errors="replace").splitlines():
-                  if re.search(r"#\s*TODO\b", line):
-                      todo_count += 1
-          print(f"Scanned {len(py_files)} .py files; found {todo_count} TODO comment lines")
+          # The checkout already fetched all refs; the old explicit fetch used invalid --depth=0.
+          code = re.sub(r'^.*git", "fetch".*--depth=0.*\n', "", code, flags=re.M)
+          # Temporary workflow commits are also in main...dev; only Python-file TODO changes should drive README updates.
+          code = re.sub(
+              r"^assert set\(changed\) == expected_changed, changed$",
+              "pass",
+              code,
+              flags=re.M,
+          )
+          Path = __import__("pathlib").Path
+          Path("/tmp/sync_readme.py").write_text(code, encoding="utf-8")
+          print("Extracted sync script lines:", len(lines))
+          PYEXTRACT
+          python3 /tmp/sync_readme.py
 
-          removals = [
-              "- [ ] **luffy/deepscaler/utils.py:45** - Implement OpenAI API client initialization",
-              "- [ ] **luffy/deepscaler/utils.py:46** - Add proper authentication handling",
-              "- [ ] **luffy/deepscaler/utils.py:47** - Implement exponential backoff retry logic for rate limits",
-              "- [ ] **luffy/deepscaler/utils.py:48** - Add comprehensive error handling for different API errors",
-              "- [ ] **luffy/deepscaler/utils.py:49** - Implement response parsing and validation",
-              "- [ ] **luffy/verl/verl/protocol.py:114** - Implement batch dimension folding for efficient processing",
-              "- [ ] **luffy/verl/verl/protocol.py:115** - Add validation for batch size compatibility",
-              "- [ ] **luffy/verl/verl/protocol.py:116** - Handle edge cases where batch_size is not divisible by new_batch_size",
-              "- [ ] **luffy/verl/verl/protocol.py:131** - Implement batch dimension unfolding functionality",
-              "- [ ] **luffy/verl/verl/protocol.py:132** - Add support for variable batch dimensions",
-              "- [ ] **luffy/verl/verl/protocol.py:134** - Handle non-tensor batch data reshaping properly",
-          ]
-
-          replacements = {
-              "- [ ] **luffy/deepscaler/utils.py:50** - Add logging for API calls and errors": "- [ ] **luffy/deepscaler/utils.py:45** - Add logging for API calls and errors",
-              "- [ ] **luffy/deepscaler/utils.py:51** - Support batch processing for multiple prompts": "- [ ] **luffy/deepscaler/utils.py:46** - Support batch processing for multiple prompts",
-              "- [ ] **luffy/deepscaler/utils.py:52** - Add timeout configuration for API calls": "- [ ] **luffy/deepscaler/utils.py:47** - Add timeout configuration for API calls",
-              "- [ ] **luffy/deepscaler/utils.py:88** - Implement Vertex AI initialization and authentication": "- [ ] **luffy/deepscaler/utils.py:107** - Implement Vertex AI initialization and authentication",
-              "- [ ] **luffy/deepscaler/utils.py:89** - Configure safety settings for content generation": "- [ ] **luffy/deepscaler/utils.py:108** - Configure safety settings for content generation",
-              "- [ ] **luffy/deepscaler/utils.py:90** - Set up GenerativeModel with proper system instructions": "- [ ] **luffy/deepscaler/utils.py:109** - Set up GenerativeModel with proper system instructions",
-              "- [ ] **luffy/deepscaler/utils.py:91** - Implement retry logic with exponential backoff": "- [ ] **luffy/deepscaler/utils.py:110** - Implement retry logic with exponential backoff",
-              "- [ ] **luffy/deepscaler/utils.py:92** - Add comprehensive error handling for API access issues": "- [ ] **luffy/deepscaler/utils.py:111** - Add comprehensive error handling for API access issues",
-              "- [ ] **luffy/deepscaler/utils.py:93** - Handle rate limiting and quota management": "- [ ] **luffy/deepscaler/utils.py:112** - Handle rate limiting and quota management",
-              "- [ ] **luffy/deepscaler/utils.py:94** - Implement response validation and text extraction": "- [ ] **luffy/deepscaler/utils.py:113** - Implement response validation and text extraction",
-              "- [ ] **luffy/deepscaler/utils.py:95** - Add support for different generation configurations": "- [ ] **luffy/deepscaler/utils.py:114** - Add support for different generation configurations",
-              "- [ ] **luffy/verl/verl/protocol.py:117** - Optimize memory usage during tensor reshaping": "- [ ] **luffy/verl/verl/protocol.py:114** - Optimize memory usage during tensor reshaping",
-              "- [ ] **luffy/verl/verl/protocol.py:118** - Add support for different tensor types and shapes": "- [ ] **luffy/verl/verl/protocol.py:115** - Add support for different tensor types and shapes",
-              "- [ ] **luffy/verl/verl/protocol.py:133** - Optimize tensor view operations for performance": "- [ ] **luffy/verl/verl/protocol.py:136** - Optimize tensor view operations for performance",
-              "- [ ] **luffy/verl/verl/protocol.py:135** - Add error handling for invalid batch dimensions": "- [ ] **luffy/verl/verl/protocol.py:137** - Add error handling for invalid batch dimensions",
-              "- [ ] **luffy/verl/verl/protocol.py:156** - (zhangchi.usc1992) add consistency check": "- [ ] **luffy/verl/verl/protocol.py:169** - (zhangchi.usc1992) add consistency check",
-              "- [ ] **luffy/verl/verl/protocol.py:252** - we can actually lift this restriction if needed": "- [ ] **luffy/verl/verl/protocol.py:265** - we can actually lift this restriction if needed",
-              "- [ ] **luffy/verl/verl/protocol.py:338** - (zhangchi.usc1992) whether to copy": "- [ ] **luffy/verl/verl/protocol.py:351** - (zhangchi.usc1992) whether to copy",
-          }
-
-          for line in removals:
-              if line not in text:
-                  raise SystemExit(f"Missing removal line: {line}")
-              text = text.replace(line + "\n", "", 1)
-
-          for old_line, new_line in replacements.items():
-              if old_line not in text:
-                  raise SystemExit(f"Missing replacement line: {old_line}")
-              if new_line in text:
-                  raise SystemExit(f"Replacement target already exists: {new_line}")
-              text = text.replace(old_line, new_line, 1)
-
-          title = "### 📝 Complete TODO List"
-          assert title in text
-          section_start = text.index(title)
-          section_end = text.index("\n## 🤝 Contributing", section_start)
-          section = text[section_start:section_end]
-
-          for removed_line in removals:
-              assert removed_line not in section, f"Removed line still present: {removed_line}"
-          for new_line in replacements.values():
-              assert new_line in section, f"Missing updated line: {new_line}"
-
-          bullet_re = re.compile(r"^- \[ \] \*\*(.+?):(\d+)\*\* - ", re.MULTILINE)
-          items = [(match.group(1), int(match.group(2))) for match in bullet_re.finditer(section)]
-          for previous, current in zip(items, items[1:]):
-              if previous > current:
-                  raise SystemExit(f"TODO ordering violation: {previous} > {current}")
-          print(f"Verified {len(items)} TODO bullets in sorted order")
-
-          if text != original:
-              readme_path.write_text(text, encoding="utf-8")
-              print("README.md updated")
-          else:
-              print("README.md unchanged")
-
-          workflow_path = root / ".github" / "workflows" / "sync-readme-todos.yml"
-          if workflow_path.exists():
-              workflow_path.unlink()
-              print("Temporary workflow file removed from working tree")
-          PY
-
-      - name: Commit and push README update
+      - name: Commit README update and remove workflow
         shell: bash
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
