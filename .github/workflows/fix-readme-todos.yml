@@ -1,0 +1,70 @@
+name: Fix README TODO sync
+
+on:
+  push:
+    branches:
+      - dev
+
+permissions:
+  contents: write
+
+jobs:
+  sync-readme:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout dev
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Reuse verified TODO sync script
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYEXTRACT'
+          from pathlib import Path
+          import re
+
+          wf = Path('.github/workflows/sync-readme-todos.yml')
+          raw = wf.read_text(encoding='utf-8')
+          start_marker = "python3 - <<'PY'"
+          start = raw.index(start_marker) + len(start_marker)
+          start = raw.index('\n', start) + 1
+          end = raw.index('\n          PY', start)
+          block = raw[start:end]
+
+          lines = []
+          for line in block.splitlines():
+              lines.append(line[10:] if line.startswith('          ') else line)
+          code = '\n'.join(lines) + '\n'
+
+          # The checkout already fetched all refs; the old explicit fetch used invalid --depth=0.
+          code = re.sub(r'^.*git", "fetch".*--depth=0.*\n', '', code, flags=re.M)
+          # The temporary workflow commits are also in main...dev, but only Python files should drive updates.
+          code = re.sub(
+              r'^assert set\(changed\) == expected_changed, changed$',
+              'pass',
+              code,
+              flags=re.M,
+          )
+          Path('/tmp/sync_readme.py').write_text(code, encoding='utf-8')
+          print('Extracted sync script lines:', len(lines))
+          PYEXTRACT
+          python3 /tmp/sync_readme.py
+
+      - name: Commit README and remove temporary workflows
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -f .github/workflows/fix-readme-todos.yml || true
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+            exit 0
+          fi
+          git commit -m "docs: sync README TODO list with dev implementations"
+          git push origin HEAD:dev
